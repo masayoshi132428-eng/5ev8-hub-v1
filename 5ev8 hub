@@ -1,0 +1,813 @@
+-- Angelic Visual Hub (RIVALS Ultimate Visual Edition)
+-- LocalScript -> StarterPlayer/StarterPlayerScripts
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+-- ===== Obsidian UI =====
+local repo = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/"
+local Library = loadstring(game:HttpGet(repo .. "Library.lua"))()
+local ThemeManager = loadstring(game:HttpGet(repo .. "addons/ThemeManager.lua"))()
+local SaveManager = loadstring(game:HttpGet(repo .. "addons/SaveManager.lua"))()
+
+local Window = Library:CreateWindow({
+    Title = "Angelic Visual Hub (RIVALS)",
+    Footer = "Ultimate Visual Edition",
+    ToggleKeybind = Enum.KeyCode.RightControl,
+    Center = true,
+    AutoShow = true,
+})
+
+local MainTab = Window:AddTab("Main", "sparkles")
+local EffectsGroup = MainTab:AddLeftGroupbox("Angel Effects")
+local VisualGroup = MainTab:AddRightGroupbox("Visuals")
+local ExtraVisualGroup = MainTab:AddLeftGroupbox("Extra Visuals")
+local InfoGroup = MainTab:AddLeftGroupbox("Info HUD")
+local XmasGroup = MainTab:AddLeftGroupbox("World 1 (Christmas)")
+local CyberGroup = MainTab:AddRightGroupbox("World 2 (Cyber)")
+
+local player = Players.LocalPlayer
+local camera = Workspace.CurrentCamera
+
+-- ===== 共通状態 =====
+local DEFAULT_COLOR = Color3.fromRGB(133, 220, 255)
+local currentColor = DEFAULT_COLOR
+local rainbowActive = false
+local hue = 0
+local effectsActive = false
+local isFirstPerson = false
+
+-- ===== 翼・ハロー設定 =====
+local WING_TEXTURES = {
+    Wing = "rbxassetid://13267054240",
+    Glow = "rbxassetid://11402221943",
+}
+local WINGS = {
+    Left = { cframe = CFrame.new(-1.012, 0.5, 0.852, 0.966, 0, 0.259, 0, 1, 0, -0.259, 0, 0.966), direction = Enum.NormalId.Back },
+    Right = { cframe = CFrame.new(1.167, 0.5, 0.852, 0.966, 0, -0.259, 0, 1, 0, 0.259, 0, 0.966), direction = Enum.NormalId.Front },
+}
+local HALO_TEXTURE = "rbxassetid://8819682608"
+local HALO_OFFSET = CFrame.new(-0.25, 0.933, 0.259, 0.469, -0.25, -0.847, -0.117, 0.933, -0.34, 0.875, 0.259, 0.408)
+
+local wingEmitters, haloEmitters = {}, {}
+local wingAttachments, haloAttachments = {}, {}
+
+-- 新規エフェクト用管理
+local infoGui = Instance.new("ScreenGui")
+infoGui.Name = "InfoHudGui"
+infoGui.ResetOnSpawn = false
+infoGui.Parent = player:WaitForChild("PlayerGui")
+
+-- ===== 関数群 =====
+local function getTorso(character)
+    local humanoid = character:WaitForChild("Humanoid", 10)
+    if not humanoid then return nil end
+    local isR15 = humanoid.RigType == Enum.HumanoidRigType.R15
+    return character:WaitForChild(isR15 and "UpperTorso" or "Torso", 5)
+end
+
+local function createAttachment(parent, name, cframe)
+    local a = Instance.new("Attachment")
+    a.Name, a.CFrame, a.Parent = name, cframe, parent
+    return a
+end
+
+local function createWing(attachment, direction)
+    local e = Instance.new("ParticleEmitter")
+    e.Texture = WING_TEXTURES.Wing
+    e.Color = ColorSequence.new(currentColor)
+    e.LightEmission = 1
+    e.LockedToPart = true
+    e.Lifetime = NumberRange.new(1)
+    e.Rate = 4
+    e.Speed = NumberRange.new(0.05)
+    e.Size = NumberSequence.new(2.75, 3.5)
+    e.Rotation = NumberRange.new(-15)
+    e.EmissionDirection = direction
+    e.Orientation = Enum.ParticleOrientation.VelocityPerpendicular
+    e.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0.944), NumberSequenceKeypoint.new(0.2, 0),
+        NumberSequenceKeypoint.new(0.8, 0), NumberSequenceKeypoint.new(1, 1),
+    })
+    e.Parent = attachment
+    table.insert(wingEmitters, e)
+end
+
+local function createGlow(attachment)
+    local e = Instance.new("ParticleEmitter")
+    e.Texture = WING_TEXTURES.Glow
+    e.Color = ColorSequence.new(currentColor)
+    e.Brightness = 2
+    e.LightEmission = 1
+    e.LockedToPart = true
+    e.Lifetime = NumberRange.new(2)
+    e.Rate = 5
+    e.Speed = NumberRange.new(0.5)
+    e.Size = NumberSequence.new(3, 4)
+    e.Rotation = NumberRange.new(0, 360)
+    e.SpreadAngle = Vector2.new(180, 180)
+    e.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid4x4
+    e.FlipbookMode = Enum.ParticleFlipbookMode.OneShot
+    e.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.3), NumberSequenceKeypoint.new(1, 1),
+    })
+    e.Parent = attachment
+    table.insert(wingEmitters, e)
+end
+
+local function createHaloLayer(attachment, size)
+    local e = Instance.new("ParticleEmitter")
+    e.Texture = HALO_TEXTURE
+    e.Color = ColorSequence.new(currentColor)
+    e.Brightness = 2
+    e.LightEmission = 1
+    e.LockedToPart = true
+    e.Lifetime = NumberRange.new(1)
+    e.Rate = 7
+    e.Speed = NumberRange.new(0.001)
+    e.Size = NumberSequence.new(size)
+    e.Rotation = NumberRange.new(0, 360)
+    e.RotSpeed = NumberRange.new(-400, 400)
+    e.SpreadAngle = Vector2.new(5, 5)
+    e.Orientation = Enum.ParticleOrientation.VelocityPerpendicular
+    e.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.2, 0),
+        NumberSequenceKeypoint.new(0.8, 0), NumberSequenceKeypoint.new(1, 1),
+    })
+    e.Parent = attachment
+    table.insert(haloEmitters, e)
+end
+
+local function clearEffects()
+    for _, e in ipairs(wingEmitters) do e:Destroy() end
+    for _, e in ipairs(haloEmitters) do e:Destroy() end
+    for _, a in ipairs(wingAttachments) do a:Destroy() end
+    for _, a in ipairs(haloAttachments) do a:Destroy() end
+    wingEmitters, haloEmitters = {}, {}
+    wingAttachments, haloAttachments = {}, {}
+end
+
+-- ============================================================
+-- ===== エフェクト適用（翼・ハロー） =====
+-- ============================================================
+local function applyEffects(character)
+    if not character then return end
+    clearEffects()
+    if isFirstPerson then return end
+    
+    local torso = getTorso(character)
+    local head = character:WaitForChild("Head", 5)
+    if not torso or not head then return end
+
+    for side, wing in pairs(WINGS) do
+        local a = createAttachment(torso, "Wing_" .. side, wing.cframe)
+        table.insert(wingAttachments, a)
+        createWing(a, wing.direction)
+    end
+    local glowA = createAttachment(torso, "Wing_Glow", CFrame.new(0, 0.3, 0))
+    table.insert(wingAttachments, glowA)
+    createGlow(glowA)
+
+    local haloA = Instance.new("Attachment")
+    haloA.Name, haloA.CFrame, haloA.Parent = "Halo", HALO_OFFSET, head
+    table.insert(haloAttachments, haloA)
+    createHaloLayer(haloA, 2.5)
+    createHaloLayer(haloA, 2)
+    
+    local seq = ColorSequence.new(currentColor)
+    for _, e in ipairs(wingEmitters) do e.Color = seq end
+    for _, e in ipairs(haloEmitters) do e.Color = seq end
+end
+
+-- ============================================================
+-- ===== 新規追加：Extra Visuals =====
+-- ============================================================
+local runEffectEnabled = false
+local jumpEffectEnabled = false
+local weaponEffectEnabled = false
+local voidEffectEnabled = false
+local respawnEffectEnabled = false
+local auraWingsEnabled = false
+local footstepEnabled = false
+
+-- 走行時エフェクト
+RunService.Heartbeat:Connect(function()
+    if not runEffectEnabled then return end
+    local char = player.Character
+    if not char then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum then return end
+
+    if hum.MoveDirection.Magnitude > 0.1 then
+        if not hrp:FindFirstChild("RunEffect") then
+            local a = Instance.new("Attachment")
+            a.Name = "RunEffect"
+            a.Position = Vector3.new(0, -2.8, 0)
+            a.Parent = hrp
+            local e = Instance.new("ParticleEmitter")
+            e.Texture = "rbxassetid://11402221943"
+            e.Color = ColorSequence.new(currentColor)
+            e.LightEmission = 1
+            e.Rate = 30
+            e.Lifetime = NumberRange.new(0.5)
+            e.Speed = NumberRange.new(1, 3)
+            e.Size = NumberSequence.new(0.5, 0)
+            e.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1)})
+            e.Parent = a
+        end
+    else
+        local old = hrp:FindFirstChild("RunEffect")
+        if old then old:Destroy() end
+    end
+end)
+
+-- ジャンプ時エフェクト
+UserInputService.JumpRequest:Connect(function()
+    if not jumpEffectEnabled then return end
+    local char = player.Character
+    if not char then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    
+    local ring = Instance.new("Part")
+    ring.Shape = Enum.PartType.Cylinder
+    ring.Size = Vector3.new(0.2, 2, 2)
+    ring.CFrame = hrp.CFrame * CFrame.new(0, -2.8, 0) * CFrame.Angles(0, 0, math.rad(90))
+    ring.Anchored, ring.CanCollide, ring.Material = true, false, Enum.Material.Neon
+    ring.Color = currentColor
+    ring.Transparency = 0.2
+    ring.Parent = Workspace
+    
+    local tween = TweenService:Create(ring, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        Size = Vector3.new(0.2, 15, 15), Transparency = 1
+    })
+    tween:Play()
+    tween.Completed:Connect(function() ring:Destroy() end)
+end)
+
+-- 武器（ツール）エフェクト
+RunService.Heartbeat:Connect(function()
+    if not weaponEffectEnabled then return end
+    local char = player.Character
+    if not char then return end
+    for _, tool in pairs(char:GetChildren()) do
+        if tool:IsA("Tool") then
+            local handle = tool:FindFirstChild("Handle")
+            if handle and not handle:FindFirstChild("WeaponAura") then
+                local a = Instance.new("Attachment")
+                a.Name = "WeaponAura"
+                a.Parent = handle
+                local e = Instance.new("ParticleEmitter")
+                e.Texture = "rbxassetid://11402221943"
+                e.Color = ColorSequence.new(currentColor)
+                e.LightEmission = 1
+                e.Rate = 20
+                e.Lifetime = NumberRange.new(0.5)
+                e.Speed = NumberRange.new(0.1)
+                e.Size = NumberSequence.new(0.8)
+                e.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.5), NumberSequenceKeypoint.new(1, 1)})
+                e.Parent = a
+            end
+        end
+    end
+end)
+
+-- 奈落（Void）落下時演出
+RunService.Heartbeat:Connect(function()
+    if not voidEffectEnabled then return end
+    local char = player.Character
+    if not char then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    
+    if hrp.Position.Y < -100 then
+        if not hrp:FindFirstChild("VoidAura") then
+            local a = Instance.new("Attachment")
+            a.Name = "VoidAura"
+            a.Parent = hrp
+            local e = Instance.new("ParticleEmitter")
+            e.Texture = "rbxassetid://11402221943"
+            e.Color = ColorSequence.new(currentColor)
+            e.LightEmission = 1
+            e.Rate = 50
+            e.Lifetime = NumberRange.new(1)
+            e.Speed = NumberRange.new(2, 5)
+            e.SpreadAngle = Vector2.new(180, 180)
+            e.Size = NumberSequence.new(1, 2)
+            e.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1)})
+            e.Parent = a
+        end
+    else
+        local old = hrp:FindFirstChild("VoidAura")
+        if old then old:Destroy() end
+    end
+end)
+
+-- リスポーン時演出
+local function playRespawnEffect(char)
+    if not respawnEffectEnabled then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    
+    local ring = Instance.new("Part")
+    ring.Shape = Enum.PartType.Cylinder
+    ring.Size = Vector3.new(0.5, 5, 5)
+    ring.CFrame = CFrame.new(hrp.Position - Vector3.new(0, 2.8, 0)) * CFrame.Angles(0, 0, math.rad(90))
+    ring.Anchored, ring.CanCollide, ring.Material = true, false, Enum.Material.Neon
+    ring.Color = currentColor
+    ring.Transparency = 0.1
+    ring.Parent = Workspace
+    
+    local tween = TweenService:Create(ring, TweenInfo.new(1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        Size = Vector3.new(0.5, 30, 30), Transparency = 1
+    })
+    tween:Play()
+    tween.Completed:Connect(function() ring:Destroy() end)
+    
+    local beamAttach = Instance.new("Attachment")
+    beamAttach.Parent = hrp
+    local beam = Instance.new("Beam")
+    beam.Attachment0 = beamAttach
+    beam.Attachment1 = beamAttach
+    beam.Width0, beam.Width1 = 5, 5
+    beam.Color = ColorSequence.new(currentColor)
+    beam.FaceCamera = true
+    beam.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1)})
+    beam.Parent = hrp
+    
+    TweenService:Create(beam, TweenInfo.new(1), {Width0 = 0, Width1 = 0}):Play()
+    task.delay(1, function() beam:Destroy() beamAttach:Destroy() end)
+end
+
+player.CharacterAdded:Connect(function(char)
+    char:WaitForChild("Humanoid", 10)
+    task.wait(0.2)
+    playRespawnEffect(char)
+end)
+
+-- ============================================================
+-- ===== 新規追加：オーラ・ウィング（光の帯） =====
+-- ============================================================
+local auraWings = {}
+RunService.Heartbeat:Connect(function()
+    if not auraWingsEnabled then
+        for _, w in pairs(auraWings) do
+            if w.beam then w.beam:Destroy() end
+            if w.att then w.att:Destroy() end
+        end
+        auraWings = {}
+        return
+    end
+
+    local char = player.Character
+    if not char then return end
+    local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+    if not torso then return end
+
+    if #auraWings == 0 then
+        local offsets = {
+            {Vector3.new(-1, 1, 1), Vector3.new(-3, -1, 2)},
+            {Vector3.new(1, 1, 1), Vector3.new(3, -1, 2)},
+            {Vector3.new(-1, 0.5, 1), Vector3.new(-4, -2, 1)},
+            {Vector3.new(1, 0.5, 1), Vector3.new(4, -2, 1)}
+        }
+        for i, offset in ipairs(offsets) do
+            local a0 = Instance.new("Attachment")
+            a0.Name = "AuraAtt0_" .. i
+            a0.Position = offset[1]
+            a0.Parent = torso
+            
+            local a1 = Instance.new("Attachment")
+            a1.Name = "AuraAtt1_" .. i
+            a1.Position = offset[2]
+            a1.Parent = torso
+            
+            local beam = Instance.new("Beam")
+            beam.Attachment0, beam.Attachment1 = a0, a1
+            beam.Width0, beam.Width1 = 1.5, 0
+            beam.Color = ColorSequence.new(currentColor)
+            beam.LightEmission = 1
+            beam.FaceCamera = true
+            beam.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1)})
+            beam.Parent = torso
+            
+            table.insert(auraWings, {beam = beam, att0 = a0, att1 = a1})
+        end
+    else
+        local seq = ColorSequence.new(currentColor)
+        for _, w in pairs(auraWings) do
+            if w.beam and w.beam.Parent then w.beam.Color = seq end
+        end
+    end
+end)
+
+-- ============================================================
+-- ===== 新規追加：足跡の軌跡（Footsteps） =====
+-- ============================================================
+local footstepEnabled = false
+local lastStepTime = 0
+RunService.Heartbeat:Connect(function()
+    if not footstepEnabled then return end
+    local char = player.Character
+    if not char then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum then return end
+
+    if hum.MoveDirection.Magnitude > 0.1 and tick() - lastStepTime > 0.3 then
+        lastStepTime = tick()
+        
+        local footAttachment = Instance.new("Attachment")
+        footAttachment.Position = Vector3.new(math.random(-10, 10) / 10, -2.8, math.random(-10, 10) / 10)
+        footAttachment.Parent = hrp
+        
+        local e = Instance.new("ParticleEmitter")
+        e.Texture = "rbxassetid://11402221943"
+        e.Color = ColorSequence.new(currentColor)
+        e.LightEmission = 1
+        e.Lifetime = NumberRange.new(0.8)
+        e.Rate = 0
+        e.Speed = NumberRange.new(1, 3)
+        e.SpreadAngle = Vector2.new(180, 180)
+        e.Size = NumberSequence.new(1, 0)
+        e.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1)})
+        e.Parent = footAttachment
+        
+        e:Emit(5)
+        task.delay(1, function() footAttachment:Destroy() end)
+    end
+end)
+
+-- ============================================================
+-- ===== 新規追加：スーパーノヴァ（ボタン発動） =====
+-- ============================================================
+local function triggerSupernova()
+    local char = player.Character
+    if not char then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    
+    local ring = Instance.new("Part")
+    ring.Shape = Enum.PartType.Cylinder
+    ring.Size = Vector3.new(1, 5, 5)
+    ring.CFrame = CFrame.new(hrp.Position) * CFrame.Angles(0, 0, math.rad(90))
+    ring.Anchored, ring.CanCollide, ring.Material = true, false, Enum.Material.Neon
+    ring.Color = currentColor
+    ring.Transparency = 0
+    ring.Parent = Workspace
+    
+    local tween = TweenService:Create(ring, TweenInfo.new(1.5, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {
+        Size = Vector3.new(1, 60, 60), Transparency = 1
+    })
+    tween:Play()
+    tween.Completed:Connect(function() ring:Destroy() end)
+    
+    local burst = Instance.new("Attachment")
+    burst.Parent = hrp
+    local e = Instance.new("ParticleEmitter")
+    e.Texture = "rbxassetid://11402221943"
+    e.Color = ColorSequence.new(currentColor)
+    e.LightEmission = 1
+    e.Lifetime = NumberRange.new(1.5)
+    e.Rate = 0
+    e.Speed = NumberRange.new(20, 40)
+    e.SpreadAngle = Vector2.new(180, 180)
+    e.Size = NumberSequence.new(2, 0)
+    e.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1)})
+    e.Parent = burst
+    
+    e:Emit(150)
+    task.delay(2, function() burst:Destroy() end)
+end
+
+-- ============================================================
+-- ===== 情報HUD =====
+-- ============================================================
+local infoHudEnabled = false
+local hudFrame = Instance.new("Frame")
+hudFrame.Size = UDim2.new(0, 200, 0, 80)
+hudFrame.Position = UDim2.new(0, 10, 0, 10)
+hudFrame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+hudFrame.BackgroundTransparency = 0.5
+hudFrame.Visible = false
+hudFrame.Parent = infoGui
+
+local hudText = Instance.new("TextLabel")
+hudText.Size = UDim2.new(1, 0, 1, 0)
+hudText.BackgroundTransparency = 1
+hudText.TextColor3 = Color3.fromRGB(255, 255, 255)
+hudText.Font = Enum.Font.Code
+hudText.TextSize = 14
+hudText.TextXAlignment, hudText.TextYAlignment = Enum.TextXAlignment.Left, Enum.TextYAlignment.Top
+hudText.Parent = hudFrame
+
+local frames, lastTime = 0, tick()
+RunService.RenderStepped:Connect(function()
+    frames += 1
+    if tick() - lastTime >= 1 then
+        if infoHudEnabled then
+            local fps = math.floor(frames / (tick() - lastTime))
+            local char = player.Character
+            local pos = char and char:FindFirstChild("HumanoidRootPart") and char.HumanoidRootPart.Position or Vector3.zero
+            hudText.Text = string.format("FPS: %d\nX: %d Y: %d Z: %d\nStatus: %s", 
+                fps, math.floor(pos.X), math.floor(pos.Y), math.floor(pos.Z), isFirstPerson and "1st Person" or "3rd Person")
+        end
+        frames, lastTime = 0, tick()
+    end
+end)
+
+-- ============================================================
+-- ===== 一人称/三人称の切り替え検知 =====
+-- ============================================================
+RunService.RenderStepped:Connect(function()
+    if not effectsActive then return end
+    local char = player.Character
+    if not char then return end
+        local head = char:FindFirstChild("Head")
+    if not head then return end
+    local camToHead = (camera.CFrame.Position - head.Position).Magnitude
+    local currentlyFirstPerson = camToHead < 1.5
+    
+    if currentlyFirstPerson ~= isFirstPerson then
+        isFirstPerson = currentlyFirstPerson
+        applyEffects(char)
+    end
+end)
+
+-- 監視システム
+task.spawn(function()
+    while true do
+        task.wait(1)
+        if effectsActive and not isFirstPerson then
+            local char = player.Character
+            if char then
+                local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+                local head = char:FindFirstChild("Head")
+                if torso and head then
+                    if not torso:FindFirstChild("Wing_Left") or not head:FindFirstChild("Halo") then 
+                        applyEffects(char) 
+                    end
+                end
+            end
+        end
+    end
+end)
+
+-- ===== クロスヘア =====
+local function makeScreenGui(name)
+    local g = Instance.new("ScreenGui")
+    g.Name, g.IgnoreGuiInset, g.ResetOnSpawn, g.Enabled = name, true, false, false
+    g.Parent = player:WaitForChild("PlayerGui")
+    return g
+end
+
+local dotGui = makeScreenGui("AngelDotCrosshair")
+local dot = Instance.new("Frame")
+dot.Size = UDim2.fromOffset(6, 6)
+dot.AnchorPoint = Vector2.new(0.5, 0.5)
+dot.BackgroundColor3 = DEFAULT_COLOR
+dot.BorderSizePixel = 0
+dot.Parent = dotGui
+Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+
+local diamondGui = makeScreenGui("AngelDiamondCrosshair")
+local diamondBlades = {}
+for i = 1, 4 do
+    local blade = Instance.new("Frame")
+    blade.Size = UDim2.fromOffset(28, 6)
+    blade.AnchorPoint = Vector2.new(0.5, 0.5)
+    blade.BackgroundColor3 = DEFAULT_COLOR
+    blade.BorderSizePixel = 0
+    blade.Parent = diamondGui
+    Instance.new("UICorner", blade).CornerRadius = UDim.new(1, 0)
+    local s = Instance.new("UIStroke")
+    s.Color = Color3.fromRGB(255, 255, 255)
+    s.Thickness = 1.5
+    s.Transparency = 0.4
+    s.Parent = blade
+    table.insert(diamondBlades, blade)
+end
+
+local diamondRot = 0
+RunService.RenderStepped:Connect(function(dt)
+    local mouse = player:GetMouse()
+    if dotGui.Enabled then dot.Position = UDim2.fromOffset(mouse.X, mouse.Y) end
+    if diamondGui.Enabled then
+        diamondRot = (diamondRot + 120 * dt) % 360
+        for i, blade in ipairs(diamondBlades) do
+            local angle = math.rad(diamondRot + (i - 1) * 90)
+            blade.Position = UDim2.fromOffset(mouse.X + math.cos(angle) * 14, mouse.Y + math.sin(angle) * 14)
+            blade.Rotation = math.deg(angle)
+        end
+    end
+end)
+
+-- ============================================================
+-- ===== World 1: Christmas Edition =====
+-- ============================================================
+local originalLighting = { Ambient = Lighting.Ambient, OutdoorAmbient = Lighting.OutdoorAmbient, Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime, FogColor = Lighting.FogColor, FogEnd = Lighting.FogEnd, FogStart = Lighting.FogStart }
+local worldInstances = {}
+local xmasEnabled, cyberEnabled = false, false
+
+local function clearWorld()
+    for _, inst in ipairs(worldInstances) do if inst and inst.Parent then inst:Destroy() end end
+    worldInstances = {}
+    Lighting.Ambient = originalLighting.Ambient
+    Lighting.OutdoorAmbient = originalLighting.OutdoorAmbient
+    Lighting.Brightness = originalLighting.Brightness
+    Lighting.ClockTime = originalLighting.ClockTime
+    Lighting.FogColor = originalLighting.FogColor
+    Lighting.FogEnd = originalLighting.FogEnd
+    Lighting.FogStart = originalLighting.FogStart
+    xmasEnabled, cyberEnabled = false, false
+end
+
+local function setupWorldChristmas()
+    clearWorld()
+    xmasEnabled = true
+    local sky = Instance.new("Sky")
+    sky.Name = "ChristmasSky"
+    sky.SkyboxBk, sky.SkyboxDn, sky.SkyboxFt, sky.SkyboxLf, sky.SkyboxRt, sky.SkyboxUp = "rbxassetid://159454299", "rbxassetid://159454296", "rbxassetid://159454293", "rbxassetid://159454286", "rbxassetid://159454300", "rbxassetid://159454288"
+    sky.StarCount = 10000
+    sky.Parent = Lighting
+    table.insert(worldInstances, sky)
+
+    local atmos = Instance.new("Atmosphere")
+    atmos.Name = "ChristmasAtmosphere"
+    atmos.Color = Color3.fromRGB(200, 220, 255)
+    atmos.Decay = Color3.fromRGB(255, 100, 100)
+    atmos.Parent = Lighting
+    table.insert(worldInstances, atmos)
+
+    local bloom = Instance.new("BloomEffect")
+    bloom.Name = "XmasBloom"
+    bloom.Intensity = 1.5
+    bloom.Parent = Lighting
+    table.insert(worldInstances, bloom)
+
+    local cc = Instance.new("ColorCorrectionEffect")
+    cc.Name = "XmasCC"
+    cc.TintColor = Color3.fromRGB(255, 230, 230)
+    cc.Parent = Lighting
+    table.insert(worldInstances, cc)
+
+    local sunRays = Instance.new("SunRaysEffect")
+    sunRays.Name = "XmasSunRays"
+    sunRays.Parent = Lighting
+    table.insert(worldInstances, sunRays)
+
+    Lighting.Ambient = Color3.fromRGB(50, 50, 70)
+    Lighting.OutdoorAmbient = Color3.fromRGB(80, 80, 100)
+    Lighting.Brightness = 2
+    Lighting.ClockTime = 0
+    Lighting.FogColor = Color3.fromRGB(200, 220, 255)
+    Lighting.FogStart = 50
+    Lighting.FogEnd = 400
+end
+
+-- ============================================================
+-- ===== World 2: Cyber Neon Edition =====
+-- ============================================================
+local function setupWorldCyber()
+    clearWorld()
+    cyberEnabled = true
+    local sky = Instance.new("Sky")
+    sky.Name = "CyberSky"
+    sky.SkyboxBk, sky.SkyboxDn, sky.SkyboxFt, sky.SkyboxLf, sky.SkyboxRt, sky.SkyboxUp = "rbxassetid://12064107", "rbxassetid://12064152", "rbxassetid://12064121", "rbxassetid://12063984", "rbxassetid://12064107", "rbxassetid://12063943"
+    sky.StarCount = 3000
+    sky.Parent = Lighting
+    table.insert(worldInstances, sky)
+
+    local atmos = Instance.new("Atmosphere")
+    atmos.Name = "CyberAtmos"
+    atmos.Color = Color3.fromRGB(255, 50, 150)
+    atmos.Decay = Color3.fromRGB(50, 0, 100)
+    atmos.Parent = Lighting
+    table.insert(worldInstances, atmos)
+
+    local bloom = Instance.new("BloomEffect")
+    bloom.Name = "CyberBloom"
+    bloom.Intensity = 2
+    bloom.Parent = Lighting
+    table.insert(worldInstances, bloom)
+
+    local cc = Instance.new("ColorCorrectionEffect")
+    cc.Name = "CyberCC"
+    cc.TintColor = Color3.fromRGB(200, 150, 255)
+    cc.Parent = Lighting
+    table.insert(worldInstances, cc)
+
+    Lighting.Ambient = Color3.fromRGB(20, 0, 40)
+    Lighting.OutdoorAmbient = Color3.fromRGB(40, 10, 60)
+    Lighting.Brightness = 1
+    Lighting.ClockTime = 0
+    Lighting.FogColor = Color3.fromRGB(50, 0, 100)
+    Lighting.FogStart = 20
+    Lighting.FogEnd = 300
+end
+
+-- ============================================================
+-- ===== 色の適用 =====
+-- ============================================================
+local function setColor(c)
+    currentColor = c
+    local seq = ColorSequence.new(c)
+    for _, e in ipairs(wingEmitters) do e.Color = seq end
+    for _, e in ipairs(haloEmitters) do e.Color = seq end
+    dot.BackgroundColor3 = c
+    for _, b in ipairs(diamondBlades) do b.BackgroundColor3 = c end
+    for _, w in pairs(auraWings) do if w.beam and w.beam.Parent then w.beam.Color = seq end end
+    if xmasEnabled or cyberEnabled then
+        for _, inst in ipairs(worldInstances) do
+            if inst:IsA("Atmosphere") then inst.Color = c
+            elseif inst:IsA("ColorCorrectionEffect") then inst.TintColor = c:Lerp(Color3.new(1, 1, 1), 0.6)
+            end
+        end
+        Lighting.Ambient = c:Lerp(Color3.new(0, 0, 0), 0.8)
+        Lighting.OutdoorAmbient = c:Lerp(Color3.new(0, 0, 0), 0.6)
+        Lighting.FogColor = c
+    end
+end
+
+RunService.RenderStepped:Connect(function(dt)
+    if not rainbowActive then return end
+    hue = (hue + dt * 0.35) % 1
+    setColor(Color3.fromHSV(hue, 0.65, 1))
+end)
+
+-- ============================================================
+-- ===== UI =====
+-- ============================================================
+EffectsGroup:AddToggle("AngelToggle", {
+    Text = "Enable Angelic Effects",
+    Default = false,
+    Callback = function(v) effectsActive = v; if v and player.Character then applyEffects(player.Character) else clearEffects() end end,
+})
+
+EffectsGroup:AddToggle("RainbowToggle", {
+    Text = "Rainbow Mode",
+    Default = false,
+    Callback = function(v) rainbowActive = v; if v then setColor(Color3.fromHSV(hue, 0.65, 1)) else setColor(currentColor) end end,
+})
+
+ExtraVisualGroup:AddToggle("AuraWingsToggle", { Text = "Aura Wings (Beams)", Default = false, Callback = function(v) auraWingsEnabled = v end })
+ExtraVisualGroup:AddToggle("FootstepToggle", { Text = "Footstep Sparks", Default = false, Callback = function(v) footstepEnabled = v end })
+ExtraVisualGroup:AddButton("SupernovaBtn", { Text = "Trigger Supernova", Func = function() triggerSupernova() end })
+
+VisualGroup:AddToggle("RunEffectToggle", { Text = "Run Particles", Default = false, Callback = function(v) runEffectEnabled = v end })
+VisualGroup:AddToggle("JumpEffectToggle", { Text = "Jump Ring", Default = false, Callback = function(v) jumpEffectEnabled = v end })
+VisualGroup:AddToggle("WeaponEffectToggle", { Text = "Weapon Aura", Default = false, Callback = function(v) weaponEffectEnabled = v end })
+VisualGroup:AddToggle("VoidEffectToggle", { Text = "Void Fall Effect", Default = false, Callback = function(v) voidEffectEnabled = v end })
+VisualGroup:AddToggle("RespawnEffectToggle", { Text = "Respawn Light", Default = false, Callback = function(v) respawnEffectEnabled = v end })
+
+InfoGroup:AddToggle("InfoHudToggle", {
+    Text = "Show FPS & Coords",
+    Default = false,
+    Callback = function(v) infoHudEnabled = v; hudFrame.Visible = v end,
+})
+
+XmasGroup:AddToggle("XmasToggle", { Text = "Christmas World", Default = false, Callback = function(v) if v then setupWorldChristmas() else clearWorld() end end })
+CyberGroup:AddToggle("CyberToggle", { Text = "Cyber Neon World", Default = false, Callback = function(v) if v then setupWorldCyber() else clearWorld() end end })
+
+VisualGroup:AddToggle("DotCrossToggle", { Text = "Dot Crosshair", Default = false, Callback = function(v) dotGui.Enabled = v end })
+VisualGroup:AddToggle("DiamondCrossToggle", { Text = "Diamond Crosshair", Default = false, Callback = function(v) diamondGui.Enabled = v end })
+
+VisualGroup:AddColorPicker("AngelColorPicker", {
+    Title = "Effect Color",
+    Default = DEFAULT_COLOR,
+    Callback = function(c)
+        if rainbowActive then rainbowActive = false; pcall(function() Library.Toggle:SetValue("RainbowToggle", false) end) end
+        setColor(c)
+    end,
+})
+
+VisualGroup:AddButton("PresetGold", { Text = "Gold", Func = function() setColor(Color3.fromRGB(255, 215, 0)) end })
+VisualGroup:AddButton("PresetPink", { Text = "Pink", Func = function() setColor(Color3.fromRGB(255, 105, 180)) end })
+VisualGroup:AddButton("PresetWhite", { Text = "White", Func = function() setColor(Color3.fromRGB(255, 255, 255)) end })
+VisualGroup:AddButton("PresetPurple", { Text = "Purple", Func = function() setColor(Color3.fromRGB(160, 32, 240)) end })
+
+-- ===== リスポーン処理 =====
+local function onCharacterAdded(char)
+    char:WaitForChild("Humanoid", 10)
+    task.wait(0.5) 
+    if effectsActive then applyEffects(char) end
+    if xmasEnabled then setupWorldChristmas() elseif cyberEnabled then setupWorldCyber() end
+end
+
+player.CharacterAdded:Connect(onCharacterAdded)
+if player.Character then task.spawn(onCharacterAdded, player.Character) end
+
+-- ===== 保存 =====
+ThemeManager:SetLibrary(Library)
+SaveManager:SetLibrary(Library)
+SaveManager:IgnoreThemeSettings()
+SaveManager:SetIgnoreIndexes({ "MenuKeybind" })
+ThemeManager:SetFolder("AngelicVisualHub")
+SaveManager:SetFolder("AngelicVisualHub")
+SaveManager:BuildConfigSection(MainTab)
+SaveManager:LoadAutoloadConfig()
